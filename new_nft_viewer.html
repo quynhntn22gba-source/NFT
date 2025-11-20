@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>AntiFake NFT Verify</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- Ethers.js -->
+  <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0f172a;
+      --bg-card: rgba(15, 23, 42, 0.9);
+      --accent: #22c55e;
+      --accent-bad: #ef4444;
+      --text: #e5e7eb;
+      --text-soft: #94a3b8;
+      --border: rgba(148, 163, 184, 0.35);
+    }
+
+    body {
+      background: radial-gradient(circle at top, #1e293b, #020617 70%);
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui;
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 900px;
+      background: rgba(15,23,42,0.92);
+      padding: 26px;
+      border-radius: 26px;
+      border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+    }
+
+    h1 {
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .sub {
+      font-size: 13px;
+      color: var(--text-soft);
+      margin-bottom: 22px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      margin-bottom: 14px;
+    }
+
+    .good {
+      background: rgba(34, 197, 94, 0.18);
+      border: 1px solid rgba(74,222,128,0.7);
+      color: #bbf7d0;
+    }
+
+    .bad {
+      background: rgba(248,113,113,0.18);
+      border: 1px solid rgba(248,113,113,0.7);
+      color: #fecaca;
+    }
+
+    .section {
+      background: rgba(15,23,42,0.88);
+      padding: 18px;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+
+    .row-label {
+      font-size: 11px;
+      color: var(--text-soft);
+    }
+
+    .row-value {
+      font-size: 14px;
+      margin: 3px 0 8px;
+      word-break: break-all;
+    }
+
+    .attr-list {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .pill {
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 10px;
+      background: rgba(37,99,235,0.2);
+      border: 1px solid rgba(96,165,250,0.6);
+      color: #dbeafe;
+    }
+
+    .image-box {
+      text-align: center;
+      margin-top: 10px;
+    }
+
+    img.preview {
+      max-width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+
+    <h1>AntiFake NFT Verification</h1>
+    <div class="sub">Xác thực hàng thật bằng NFT trên Polygon Amoy & Metadata IPFS</div>
+
+    <!-- Badge trạng thái -->
+    <div id="verdict" class="badge bad">Đang kiểm tra...</div>
+
+    <div class="section">
+      <div class="row-label">Tên collection</div>
+      <div id="collectionName" class="row-value">–</div>
+
+      <div class="row-label">Tên sản phẩm</div>
+      <div id="productName" class="row-value">–</div>
+
+      <div class="row-label">Mô tả</div>
+      <div id="productDesc" class="row-value">–</div>
+
+      <div class="row-label">Chủ sở hữu NFT</div>
+      <div id="ownerAddress" class="row-value">–</div>
+
+      <div class="row-label">Token URI</div>
+      <div id="tokenUri" class="row-value">–</div>
+
+      <div class="row-label">Thuộc tính sản phẩm</div>
+      <div id="attributes" class="attr-list">
+        <span class="pill">Không có metadata</span>
+      </div>
+
+      <div class="image-box">
+        <img id="previewImg" class="preview" style="display:none" />
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const RPC_URL = "https://rpc-amoy.polygon.technology";
+
+    const ABI = [
+      "function name() view returns (string)",
+      "function tokenURI(uint256) view returns (string)",
+      "function ownerOf(uint256) view returns (address)"
+    ];
+
+    const provider = new ethers.providers.JsonRpcProvider(RPC_URL);
+
+    function resolveIpfs(u){
+      if(!u) return "";
+      if(u.startsWith("ipfs://")) return "https://ipfs.io/ipfs/" + u.slice(7);
+      return u;
+    }
+
+    function setVerdict(ok){
+      const box = document.getElementById("verdict");
+      if(ok){
+        box.classList.remove("bad");
+        box.classList.add("good");
+        box.textContent = "Hàng chính hãng – NFT hợp lệ";
+      } else {
+        box.classList.remove("good");
+        box.classList.add("bad");
+        box.textContent = "Không hợp lệ / Thiếu dữ liệu QR";
+      }
+    }
+
+    async function loadData(){
+      const url = new URL(window.location.href);
+      const contract = url.searchParams.get("contract");
+      const tokenId = url.searchParams.get("tokenId");
+
+      if(!contract || !tokenId){
+        setVerdict(false);
+        return;
+      }
+
+      try{
+        const contractObj = new ethers.Contract(contract, ABI, provider);
+
+        const [name, owner, uri] = await Promise.all([
+          contractObj.name(),
+          contractObj.ownerOf(tokenId),
+          contractObj.tokenURI(tokenId)
+        ]);
+
+        document.getElementById("collectionName").textContent = name;
+        document.getElementById("ownerAddress").textContent = owner;
+        document.getElementById("tokenUri").textContent = uri;
+
+        const urlMeta = resolveIpfs(uri);
+        const res = await fetch(urlMeta);
+        const meta = await res.json();
+
+        document.getElementById("productName").textContent = meta.name;
+        document.getElementById("productDesc").textContent = meta.description;
+
+        // Attributes
+        const attrBox = document.getElementById("attributes");
+        attrBox.innerHTML = "";
+        if(meta.attributes){
+          meta.attributes.forEach(a=>{
+            const p = document.createElement("span");
+            p.className="pill";
+            p.textContent = `${a.trait_type}: ${a.value}`;
+            attrBox.appendChild(p);
+          });
+        }
+
+        // Image
+        const img = resolveIpfs(meta.image);
+        if(img){
+          const el = document.getElementById("previewImg");
+          el.src = img;
+          el.style.display = "block";
+        }
+
+        setVerdict(true);
+
+      }catch(e){
+        console.log(e);
+        setVerdict(false);
+      }
+    }
+
+    loadData();
+  </script>
+
+</body>
+</html>
